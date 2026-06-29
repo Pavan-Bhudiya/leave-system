@@ -1,0 +1,157 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  EMPLOYEE
+  MANAGER
+  HR
+  ADMIN
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WorkflowStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ActionType {
+  APPROVED
+  REJECTED
+}
+
+enum LeaveType {
+  VACATION
+  SICK
+  PERSONAL
+  UNPAID
+}
+
+model User {
+  id                  String                @id @default(uuid())
+  email               String                @unique
+  password            String?
+  name                String?
+  role                Role                  @default(EMPLOYEE)
+  invitationToken     String?               @unique
+  invitationExpires   DateTime?
+  inviteRequestMessage String?
+  requestedEmail      String?
+  emailChangeStatus   String?
+  leaveBalance        Int                 @default(18)
+  createdAt           DateTime              @default(now())
+  leaveRequests       LeaveRequest[]
+  workflowActions     WorkflowAction[]
+  workflowNotifications WorkflowNotification[]
+  workflowStepApprovals WorkflowStepApproval[]
+}
+
+model Workflow {
+  id                String             @id @default(uuid())
+  name              String
+  description       String?
+  isActive          Boolean            @default(true)
+  steps             WorkflowStep[]
+  createdAt         DateTime           @default(now())
+  workflowInstances WorkflowInstance[]
+}
+
+// workflow step order 1 to manager order 2 to HR
+model WorkflowStep {
+  id              String   @id @default(uuid())
+  workflowId      String
+  order           Int
+  role            Role
+  // Conditional branching: JSON rules like { "leaveType": "SICK" } or { "minDays": 5 }
+  condition       Json?
+  // Parallel approvals: group related steps
+  parallelGroupId String?
+  // Event-driven: auto-expire after duration (in hours)
+  timeoutDuration Int?
+  // Dynamic transitions: custom target step or next
+  transitionRules Json?
+  workflow        Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  // Track individual approvals in parallel groups
+  parallelApprovals WorkflowStepApproval[]
+}
+
+model LeaveRequest {
+  id               String            @id @default(uuid())
+  userId           String
+  user             User              @relation(fields: [userId], references: [id])
+  type             LeaveType         @default(VACATION)
+  startDate        DateTime
+  endDate          DateTime
+  reason           String
+  status           LeaveStatus       @default(PENDING)
+  workflowInstance WorkflowInstance?
+  createdAt        DateTime          @default(now())
+}
+
+//runtime engine
+
+model WorkflowInstance {
+  id             String           @id @default(uuid())
+  workflowId     String
+  workflow       Workflow         @relation(fields: [workflowId], references: [id])
+  leaveRequestId String           @unique
+  leaveRequest   LeaveRequest     @relation(fields: [leaveRequestId], references: [id])
+  currentStep    Int              @default(1)
+  status         WorkflowStatus   @default(PENDING)
+  actions        WorkflowAction[]
+  createdAt      DateTime         @default(now())
+}
+
+//workflow actions (audit log)
+
+model WorkflowAction {
+  id         String           @id @default(uuid())
+  instanceId String
+  instance   WorkflowInstance @relation(fields: [instanceId], references: [id])
+  stepOrder  Int
+  userId     String
+  user       User             @relation(fields: [userId], references: [id])
+  action     ActionType
+  comment    String?
+  createdAt  DateTime         @default(now())
+}
+
+// Track individual parallel approvals within a step group
+model WorkflowStepApproval {
+  id        String       @id @default(uuid())
+  stepId    String
+  step      WorkflowStep @relation(fields: [stepId], references: [id])
+  userId    String
+  user      User         @relation(fields: [userId], references: [id])
+  action    ActionType
+  comment   String?
+  createdAt DateTime     @default(now())
+  
+  @@index([stepId])
+  @@index([userId])
+}
+
+// In-app notifications for workflow events
+model WorkflowNotification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  message   String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
